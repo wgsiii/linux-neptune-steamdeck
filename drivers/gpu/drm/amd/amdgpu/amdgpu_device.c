@@ -81,7 +81,6 @@
 #include <linux/pm_runtime.h>
 
 #include <drm/drm_drv.h>
-#include <drm/drm_sysfs.h>
 
 #if IS_ENABLED(CONFIG_X86)
 #include <asm/intel-family.h>
@@ -146,8 +145,6 @@ const char *amdgpu_asic_name[] = {
 };
 
 static inline void amdgpu_device_stop_pending_resets(struct amdgpu_device *adev);
-static int amdgpu_device_pm_notifier(struct notifier_block *nb, unsigned long mode,
-				     void *data);
 
 /**
  * DOC: pcie_replay_count
@@ -3820,17 +3817,6 @@ bool amdgpu_device_has_dc_support(struct amdgpu_device *adev)
 	return amdgpu_device_asic_has_dc_support(adev->asic_type);
 }
 
-static void amdgpu_device_reset_event_func(struct work_struct *__work)
-{
-	struct amdgpu_device *adev = container_of(__work, struct amdgpu_device,
-						  gpu_reset_event_work);
-	/*
-	 * A GPU reset has happened, inform the userspace and pass the
-	 * reset related information.
-	 */
-	drm_sysfs_reset_event(&adev->ddev, &adev->reset_event_info);
-}
-
 static void amdgpu_device_xgmi_reset_func(struct work_struct *__work)
 {
 	struct amdgpu_device *adev =
@@ -4102,7 +4088,6 @@ int amdgpu_device_init(struct amdgpu_device *adev,
 			  amdgpu_device_delay_enable_gfx_off);
 
 	INIT_WORK(&adev->xgmi_reset_work, amdgpu_device_xgmi_reset_func);
-	INIT_WORK(&adev->gpu_reset_event_work, amdgpu_device_reset_event_func);
 
 	adev->gfx.gfx_off_req_count = 1;
 	adev->gfx.gfx_off_residency = 0;
@@ -4438,11 +4423,6 @@ fence_driver_init:
 
 	amdgpu_device_check_iommu_direct_map(adev);
 
-	adev->pm_nb.notifier_call = amdgpu_device_pm_notifier;
-	r = register_pm_notifier(&adev->pm_nb);
-	if (r)
-		goto failed;
-
 	return 0;
 
 release_ras_con:
@@ -4503,8 +4483,6 @@ void amdgpu_device_fini_hw(struct amdgpu_device *adev)
 	dev_info(adev->dev, "amdgpu: finishing device.\n");
 	flush_delayed_work(&adev->delayed_init_work);
 	adev->shutdown = true;
-
-	unregister_pm_notifier(&adev->pm_nb);
 
 	/* make sure IB test finished before entering exclusive mode
 	 * to avoid preemption on IB test
@@ -4626,8 +4604,8 @@ static int amdgpu_device_evict_resources(struct amdgpu_device *adev)
 {
 	int ret;
 
-	/* No need to evict vram on APUs unless going to S4 */
-	if (!adev->in_s4 && (adev->flags & AMD_IS_APU))
+	/* No need to evict vram on APUs for suspend to ram or s2idle */
+	if ((adev->in_s3 || adev->in_s0ix) && (adev->flags & AMD_IS_APU))
 		return 0;
 
 	ret = amdgpu_ttm_evict_resources(adev, TTM_PL_VRAM);
@@ -4639,41 +4617,6 @@ static int amdgpu_device_evict_resources(struct amdgpu_device *adev)
 /*
  * Suspend & resume.
  */
-/**
- * amdgpu_device_pm_notifier - Notification block for Suspend/Hibernate events
- * @nb: notifier block
- * @mode: suspend mode
- * @data: data
- *
- * This function is called when the system is about to suspend or hibernate.
- * It is used to evict resources from the device before the system goes to
- * sleep while there is still access to swap.
- */
-static int amdgpu_device_pm_notifier(struct notifier_block *nb, unsigned long mode,
-				     void *data)
-{
-	struct amdgpu_device *adev = container_of(nb, struct amdgpu_device, pm_nb);
-	int r;
-
-	switch (mode) {
-	case PM_HIBERNATION_PREPARE:
-		adev->in_s4 = true;
-		fallthrough;
-	case PM_SUSPEND_PREPARE:
-		r = amdgpu_device_evict_resources(adev);
-		/*
-		 * This is considered non-fatal at this time because
-		 * amdgpu_device_prepare() will also fatally evict resources.
-		 * See https://gitlab.freedesktop.org/drm/amd/-/issues/3781
-		 */
-		if (r)
-			drm_warn(adev_to_drm(adev), "Failed to evict resources, freeze active processes if problems occur: %d\n", r);
-		break;
-	}
-
-	return NOTIFY_DONE;
-}
-
 /**
  * amdgpu_device_prepare - prepare for device suspend
  *
@@ -4713,7 +4656,7 @@ int amdgpu_device_prepare(struct drm_device *dev)
 	return 0;
 
 unprepare:
-	adev->in_s0ix = adev->in_s3 = adev->in_s4 = false;
+	adev->in_s0ix = adev->in_s3 = false;
 
 	return r;
 }
@@ -5520,20 +5463,6 @@ int amdgpu_do_asic_reset(struct list_head *device_list_handle,
 				if (!test_bit(AMDGPU_SKIP_COREDUMP, &reset_context->flags))
 					amdgpu_coredump(tmp_adev, vram_lost, reset_context);
 
-				if (reset_context->job && reset_context->job->vm) {
-					tmp_adev->reset_event_info.pid =
-						reset_context->job->vm->task_info->pid;
-					memset(tmp_adev->reset_event_info.pname, 0, TASK_COMM_LEN);
-					strcpy(tmp_adev->reset_event_info.pname,
-						reset_context->job->vm->task_info->process_name);
-				} else {
-					tmp_adev->reset_event_info.pid = 0;
-					memset(tmp_adev->reset_event_info.pname, 0, TASK_COMM_LEN);
-				}
-
-				tmp_adev->reset_event_info.flags = vram_lost;
-				schedule_work(&tmp_adev->gpu_reset_event_work);
-
 				if (vram_lost) {
 					DRM_INFO("VRAM is lost due to GPU reset!\n");
 					amdgpu_inc_vram_lost(tmp_adev);
@@ -6006,10 +5935,6 @@ end_reset:
 		dev_info(adev->dev, "GPU reset end with ret = %d\n", r);
 
 	atomic_set(&adev->reset_domain->reset_res, r);
-
-	if (!r)
-		drm_dev_wedged_event(adev_to_drm(adev), DRM_WEDGE_RECOVERY_NONE);
-
 	return r;
 }
 

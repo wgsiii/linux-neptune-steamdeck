@@ -12725,34 +12725,6 @@ S:	Maintained
 W:	http://legousb.sourceforge.net/
 F:	drivers/usb/misc/legousbtower.c
 
-LENOVO WMI DRIVERS
-M:	Derek J. Clark <derekjohn.clark@gmail.com>
-L:	platform-driver-x86@vger.kernel.org
-S:	Maintained
-F:	Documentation/wmi/devices/lenovo-wmi-gamezone.rst
-F:	Documentation/wmi/devices/lenovo-wmi-other.rst
-F:	drivers/platform/x86/lenovo-wmi-capdata01.c
-F:	drivers/platform/x86/lenovo-wmi-capdata01.h
-F:	drivers/platform/x86/lenovo-wmi-events.c
-F:	drivers/platform/x86/lenovo-wmi-events.h
-F:	drivers/platform/x86/lenovo-wmi-gamezone.c
-F:	drivers/platform/x86/lenovo-wmi-gamezone.h
-F:	drivers/platform/x86/lenovo-wmi-helpers.c
-F:	drivers/platform/x86/lenovo-wmi-helpers.h
-F:	drivers/platform/x86/lenovo-wmi-other.c
-F:	drivers/platform/x86/lenovo-wmi-other.h
-
-LENOVO LEGION GO S HID
-M:	Derek J. Clark <derekjohn.clark@gmail.com>
-L:	linux-input@vger.kernel.org
-S:	Maintained
-F:	drivers/hid/lenovo-legos-hid/Kconfig
-F:	drivers/hid/lenovo-legos-hid/Makefile
-F:	drivers/hid/lenovo-legos-hid/lenovo-legos-hid-config.c
-F:	drivers/hid/lenovo-legos-hid/lenovo-legos-hid-config.h
-F:	drivers/hid/lenovo-legos-hid/lenovo-legos-hid-core.c
-F:	drivers/hid/lenovo-legos-hid/lenovo-legos-hid-core.h
-
 LETSKETCH HID TABLET DRIVER
 M:	Hans de Goede <hdegoede@redhat.com>
 L:	linux-input@vger.kernel.org
@@ -20365,19 +20337,6 @@ F:	include/linux/sched.h
 F:	include/linux/wait.h
 F:	include/uapi/linux/sched.h
 F:	kernel/sched/
-
-SCHEDULER - SCHED_EXT
-R:	Tejun Heo <tj@kernel.org>
-R:	David Vernet <void@manifault.com>
-L:	linux-kernel@vger.kernel.org
-S:	Maintained
-W:	https://github.com/sched-ext/scx
-T:	git://git.kernel.org/pub/scm/linux/kernel/git/tj/sched_ext.git
-F:	include/linux/sched/ext.h
-F:	kernel/sched/ext.h
-F:	kernel/sched/ext.c
-F:	tools/sched_ext/
-F:	tools/testing/selftests/sched_ext
 
 SCIOSENSE ENS160 MULTI-GAS SENSOR DRIVER
 M:	Gustavo Silva <gustavograzs@gmail.com>

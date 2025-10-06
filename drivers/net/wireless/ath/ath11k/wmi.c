@@ -4177,7 +4177,6 @@ ath11k_wmi_copy_resource_config(struct wmi_resource_config *wmi_cfg,
 	wmi_cfg->sched_params = tg_cfg->sched_params;
 	wmi_cfg->twt_ap_pdev_count = tg_cfg->twt_ap_pdev_count;
 	wmi_cfg->twt_ap_sta_count = tg_cfg->twt_ap_sta_count;
-	wmi_cfg->host_service_flags = tg_cfg->host_service_flags;
 	wmi_cfg->host_service_flags &=
 		~(1 << WMI_CFG_HOST_SERVICE_FLAG_REG_CC_EXT);
 	wmi_cfg->host_service_flags |= (tg_cfg->is_reg_cc_ext_event_supported <<
@@ -8158,11 +8157,6 @@ static void ath11k_peer_assoc_conf_event(struct ath11k_base *ab, struct sk_buff 
 static void ath11k_update_stats_event(struct ath11k_base *ab, struct sk_buff *skb)
 {
 	struct ath11k_fw_stats stats = {};
-	size_t total_vdevs_started = 0;
-	struct ath11k_pdev *pdev;
-	bool is_end = true;
-	int i;
-
 	struct ath11k *ar;
 	int ret;
 
@@ -8189,57 +8183,25 @@ static void ath11k_update_stats_event(struct ath11k_base *ab, struct sk_buff *sk
 
 	spin_lock_bh(&ar->data_lock);
 
-	/* WMI_REQUEST_PDEV_STAT, WMI_REQUEST_VDEV_STAT and
-	 * WMI_REQUEST_RSSI_PER_CHAIN_STAT can be requested via mac ops or via
+	/* WMI_REQUEST_PDEV_STAT can be requested via .get_txpower mac ops or via
 	 * debugfs fw stats. Therefore, processing it separately.
 	 */
 	if (stats.stats_id == WMI_REQUEST_PDEV_STAT) {
 		list_splice_tail_init(&stats.pdevs, &ar->fw_stats.pdevs);
-		complete(&ar->fw_stats_done);
+		ar->fw_stats_done = true;
 		goto complete;
 	}
 
-	if (stats.stats_id == WMI_REQUEST_RSSI_PER_CHAIN_STAT) {
-		complete(&ar->fw_stats_done);
-		goto complete;
-	}
-
-	if (stats.stats_id == WMI_REQUEST_VDEV_STAT) {
-		if (list_empty(&stats.vdevs)) {
-			ath11k_warn(ab, "empty vdev stats");
-			goto complete;
-		}
-		/* FW sends all the active VDEV stats irrespective of PDEV,
-		 * hence limit until the count of all VDEVs started
-		 */
-		for (i = 0; i < ab->num_radios; i++) {
-			pdev = rcu_dereference(ab->pdevs_active[i]);
-			if (pdev && pdev->ar)
-				total_vdevs_started += ar->num_started_vdevs;
-		}
-
-		if (total_vdevs_started)
-			is_end = ((++ar->fw_stats.num_vdev_recvd) ==
-				  total_vdevs_started);
-
-		list_splice_tail_init(&stats.vdevs,
-				      &ar->fw_stats.vdevs);
-
-		if (is_end)
-			complete(&ar->fw_stats_done);
-
-		goto complete;
-	}
-
-	/* WMI_REQUEST_BCN_STAT is currently requested only via debugfs fw stats.
-	 * Hence, processing it in debugfs context
+	/* WMI_REQUEST_VDEV_STAT, WMI_REQUEST_BCN_STAT and WMI_REQUEST_RSSI_PER_CHAIN_STAT
+	 * are currently requested only via debugfs fw stats. Hence, processing these
+	 * in debugfs context
 	 */
 	ath11k_debugfs_fw_stats_process(ar, &stats);
 
 complete:
 	complete(&ar->fw_stats_complete);
-	spin_unlock_bh(&ar->data_lock);
 	rcu_read_unlock();
+	spin_unlock_bh(&ar->data_lock);
 
 	/* Since the stats's pdev, vdev and beacon list are spliced and reinitialised
 	 * at this point, no need to free the individual list.
@@ -9897,47 +9859,4 @@ bool ath11k_wmi_supports_6ghz_cc_ext(struct ath11k *ar)
 {
 	return test_bit(WMI_TLV_SERVICE_REG_CC_EXT_EVENT_SUPPORT,
 			ar->ab->wmi_ab.svc_map) && ar->supports_6ghz;
-}
-
-int ath11k_wmi_set_unit_test(struct ath11k *ar, struct unit_test_cmd *unit_test)
-{
-	struct ath11k_pdev_wmi *wmi = ar->wmi;
-	struct sk_buff *skb;
-	struct wmi_unit_test_cmd_fixed_param *cmd;
-	u32 len, args_tlv_len;
-	u8 *buf_ptr;
-	u32 *args;
-	struct wmi_tlv *tlv;
-	u32 i;
-
-	args_tlv_len = TLV_HDR_SIZE + unit_test->num_args * sizeof(u32);
-
-	len = sizeof(struct wmi_unit_test_cmd_fixed_param) + args_tlv_len;
-	skb = ath11k_wmi_alloc_skb(wmi->wmi_ab, len);
-	if (!skb)
-		return -ENOMEM;
-
-	cmd = (struct wmi_unit_test_cmd_fixed_param *)skb->data;
-	buf_ptr = (u8 *)cmd;
-	cmd->tlv_header = FIELD_PREP(WMI_TLV_TAG,
-				     WMI_TAG_UNIT_TEST_CMD) |
-				     FIELD_PREP(WMI_TLV_LEN, sizeof(*cmd) - TLV_HDR_SIZE);
-	cmd->vdev_id = unit_test->vdev_id;
-	cmd->module_id = unit_test->module_id;
-	cmd->num_args = unit_test->num_args;
-
-	buf_ptr += sizeof(*cmd);
-
-	tlv  = (struct wmi_tlv *)buf_ptr;
-	tlv->header = FIELD_PREP(WMI_TLV_TAG, WMI_TAG_ARRAY_UINT32) |
-				 FIELD_PREP(WMI_TLV_LEN, unit_test->num_args * sizeof(u32));
-	args = (u32 *)(buf_ptr + TLV_HDR_SIZE);
-	ath11k_info(ar->ab, "module id = 0x%x, num args = %u",
-		    unit_test->module_id, unit_test->num_args);
-	for (i = 0; (i < unit_test->num_args && i < UNIT_TEST_MAX_NUM_ARGS); i++) {
-		args[i] = unit_test->args[i];
-		ath11k_info(ar->ab, "0x%x,", unit_test->args[i]);
-	}
-
-	return ath11k_wmi_cmd_send(wmi, skb, WMI_UNIT_TEST_CMDID);
 }

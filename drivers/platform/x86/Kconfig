@@ -265,18 +265,6 @@ config ASUS_WIRELESS
 	  If you choose to compile this driver as a module the module will be
 	  called asus-wireless.
 
-config ASUS_ARMOURY
-	tristate "ASUS Armoury driver"
-	depends on ASUS_WMI
-	select FW_ATTR_CLASS
-	help
-	  Say Y here if you have a WMI aware Asus machine and would like to use the
-	  firmware_attributes API to control various settings typically exposed in
-	  the ASUS Armoury Crate application available on Windows.
-
-	  To compile this driver as a module, choose M here: the module will
-	  be called asus-armoury.
-
 config ASUS_WMI
 	tristate "ASUS WMI Driver"
 	depends on ACPI_WMI
@@ -298,17 +286,6 @@ config ASUS_WMI
 
 	  To compile this driver as a module, choose M here: the module will
 	  be called asus-wmi.
-
-config ASUS_WMI_DEPRECATED_ATTRS
-	bool "BIOS option support in WMI platform (DEPRECATED)"
-	depends on ASUS_WMI
-	default y
-	help
-	  Say Y to expose the configurable BIOS options through the asus-wmi
-	  driver.
-
-	  This can be used with or without the asus-armoury driver which
-	  has the same attributes, but more, and better features.
 
 config ASUS_NB_WMI
 	tristate "Asus Notebook WMI Driver"
@@ -479,47 +456,6 @@ config IBM_RTL
 	 whether or not the BIOS is in PRTM.
 	 state = 0 (BIOS SMIs on)
 	 state = 1 (BIOS SMIs off)
-
-config LENOVO_WMI_EVENTS
-	tristate
-	depends on ACPI_WMI
-
-config LENOVO_WMI_HELPERS
-	tristate
-	depends on ACPI_WMI
-
-config LENOVO_WMI_GAMEZONE
-	tristate "Lenovo GameZone WMI Driver"
-	depends on ACPI_WMI
-	depends on DMI
-	select ACPI_PLATFORM_PROFILE
-	select LENOVO_WMI_EVENTS
-	select LENOVO_WMI_HELPERS
-	help
-	  Say Y here if you have a WMI aware Lenovo Legion device and would like to use the
-	  platform-profile firmware interface to manage power usage.
-
-	  To compile this driver as a module, choose M here: the module will
-	  be called lenovo-wmi-gamezone.
-
-config LENOVO_WMI_DATA01
-	tristate
-	depends on ACPI_WMI
-
-config LENOVO_WMI_TUNING
-	tristate "Lenovo Other Mode WMI Driver"
-	depends on ACPI_WMI
-	select FW_ATTR_CLASS
-	select LENOVO_WMI_DATA01
-	select LENOVO_WMI_EVENTS
-	select LENOVO_WMI_HELPERS
-	help
-	  Say Y here if you have a WMI aware Lenovo Legion device and would like to use the
-	  firmware_attributes API to control various tunable settings typically exposed by
-	  Lenovo software in Windows.
-
-	  To compile this driver as a module, choose M here: the module will
-	  be called lenovo-wmi-other.
 
 config IDEAPAD_LAPTOP
 	tristate "Lenovo IdeaPad Laptop Extras"
@@ -1246,16 +1182,6 @@ config SEL3350_PLATFORM
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called sel3350-platform.
-
-config ZOTAC_ZONE_PLATFORM
-	tristate "Zotac Zone platform driver"
-	select FW_ATTR_CLASS
-	select ACPI_PLATFORM_PROFILE
-	help
-	  Support for fans and PPT on Zotac Zone devices.
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called zotac-zone.
 
 endif # X86_PLATFORM_DEVICES
 

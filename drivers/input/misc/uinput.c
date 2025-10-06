@@ -183,11 +183,7 @@ static int uinput_request_submit(struct uinput_device *udev,
 	if (retval)
 		goto out;
 
-	retval = wait_for_completion_interruptible_timeout(&request->done, 30 * HZ);
-	if (retval == -ERESTARTSYS)
-		goto out;
-
-	if (!retval) {
+	if (!wait_for_completion_timeout(&request->done, 30 * HZ)) {
 		retval = -ETIMEDOUT;
 		goto out;
 	}

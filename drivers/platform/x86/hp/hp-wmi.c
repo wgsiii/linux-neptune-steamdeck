@@ -273,7 +273,7 @@ static DEFINE_MUTEX(active_platform_profile_lock);
 static struct input_dev *hp_wmi_input_dev;
 static struct input_dev *camera_shutter_input_dev;
 static struct platform_device *hp_wmi_platform_dev;
-static struct device *platform_profile_device;
+static struct platform_profile_handler platform_profile_handler;
 static struct notifier_block platform_power_source_nb;
 static enum platform_profile_option active_platform_profile;
 static bool platform_profile_support;
@@ -834,16 +834,28 @@ static struct attribute *hp_wmi_attrs[] = {
 };
 ATTRIBUTE_GROUPS(hp_wmi);
 
-static void hp_wmi_notify(union acpi_object *obj, void *context)
+static void hp_wmi_notify(u32 value, void *context)
 {
+	struct acpi_buffer response = { ACPI_ALLOCATE_BUFFER, NULL };
 	u32 event_id, event_data;
+	union acpi_object *obj;
+	acpi_status status;
 	u32 *location;
 	int key_code;
+
+	status = wmi_get_event_data(value, &response);
+	if (status != AE_OK) {
+		pr_info("bad event status 0x%x\n", status);
+		return;
+	}
+
+	obj = (union acpi_object *)response.pointer;
 
 	if (!obj)
 		return;
 	if (obj->type != ACPI_TYPE_BUFFER) {
 		pr_info("Unknown response received %d\n", obj->type);
+		kfree(obj);
 		return;
 	}
 
@@ -860,8 +872,10 @@ static void hp_wmi_notify(union acpi_object *obj, void *context)
 		event_data = *(location + 2);
 	} else {
 		pr_info("Unknown buffer length %d\n", obj->buffer.length);
+		kfree(obj);
 		return;
 	}
+	kfree(obj);
 
 	switch (event_id) {
 	case HPWMI_DOCK_EVENT:
@@ -1221,7 +1235,7 @@ static int platform_profile_omen_get_ec(enum platform_profile_option *profile)
 	return 0;
 }
 
-static int platform_profile_omen_get(struct device *dev,
+static int platform_profile_omen_get(struct platform_profile_handler *pprof,
 				     enum platform_profile_option *profile)
 {
 	/*
@@ -1318,7 +1332,7 @@ static int platform_profile_omen_set_ec(enum platform_profile_option profile)
 	return 0;
 }
 
-static int platform_profile_omen_set(struct device *dev,
+static int platform_profile_omen_set(struct platform_profile_handler *pprof,
 				     enum platform_profile_option profile)
 {
 	int err;
@@ -1345,7 +1359,7 @@ static int thermal_profile_set(int thermal_profile)
 							   sizeof(thermal_profile), 0);
 }
 
-static int hp_wmi_platform_profile_get(struct device *dev,
+static int hp_wmi_platform_profile_get(struct platform_profile_handler *pprof,
 					enum platform_profile_option *profile)
 {
 	int tp;
@@ -1374,7 +1388,7 @@ static int hp_wmi_platform_profile_get(struct device *dev,
 	return 0;
 }
 
-static int hp_wmi_platform_profile_set(struct device *dev,
+static int hp_wmi_platform_profile_set(struct platform_profile_handler *pprof,
 					enum platform_profile_option profile)
 {
 	int err, tp;
@@ -1440,11 +1454,11 @@ static int platform_profile_victus_get_ec(enum platform_profile_option *profile)
 	return 0;
 }
 
-static int platform_profile_victus_get(struct device *dev,
+static int platform_profile_victus_get(struct platform_profile_handler *pprof,
 				       enum platform_profile_option *profile)
 {
 	/* Same behaviour as platform_profile_omen_get */
-	return platform_profile_omen_get(dev, profile);
+	return platform_profile_omen_get(pprof, profile);
 }
 
 static int platform_profile_victus_set_ec(enum platform_profile_option profile)
@@ -1472,7 +1486,7 @@ static int platform_profile_victus_set_ec(enum platform_profile_option profile)
 	return 0;
 }
 
-static int platform_profile_victus_set(struct device *dev,
+static int platform_profile_victus_set(struct platform_profile_handler *pprof,
 				       enum platform_profile_option profile)
 {
 	int err;
@@ -1484,23 +1498,6 @@ static int platform_profile_victus_set(struct device *dev,
 		return err;
 
 	active_platform_profile = profile;
-
-	return 0;
-}
-
-static int hp_wmi_platform_profile_probe(void *drvdata, unsigned long *choices)
-{
-	if (is_omen_thermal_profile()) {
-		set_bit(PLATFORM_PROFILE_COOL, choices);
-	} else if (is_victus_thermal_profile()) {
-		set_bit(PLATFORM_PROFILE_QUIET, choices);
-	} else {
-		set_bit(PLATFORM_PROFILE_QUIET, choices);
-		set_bit(PLATFORM_PROFILE_COOL, choices);
-	}
-
-	set_bit(PLATFORM_PROFILE_BALANCED, choices);
-	set_bit(PLATFORM_PROFILE_PERFORMANCE, choices);
 
 	return 0;
 }
@@ -1582,27 +1579,8 @@ static inline void omen_unregister_powersource_event_handler(void)
 	unregister_acpi_notifier(&platform_power_source_nb);
 }
 
-static const struct platform_profile_ops platform_profile_omen_ops = {
-	.probe = hp_wmi_platform_profile_probe,
-	.profile_get = platform_profile_omen_get,
-	.profile_set = platform_profile_omen_set,
-};
-
-static const struct platform_profile_ops platform_profile_victus_ops = {
-	.probe = hp_wmi_platform_profile_probe,
-	.profile_get = platform_profile_victus_get,
-	.profile_set = platform_profile_victus_set,
-};
-
-static const struct platform_profile_ops hp_wmi_platform_profile_ops = {
-	.probe = hp_wmi_platform_profile_probe,
-	.profile_get = hp_wmi_platform_profile_get,
-	.profile_set = hp_wmi_platform_profile_set,
-};
-
-static int thermal_profile_setup(struct platform_device *device)
+static int thermal_profile_setup(void)
 {
-	const struct platform_profile_ops *ops;
 	int err, tp;
 
 	if (is_omen_thermal_profile()) {
@@ -1618,7 +1596,10 @@ static int thermal_profile_setup(struct platform_device *device)
 		if (err < 0)
 			return err;
 
-		ops = &platform_profile_omen_ops;
+		platform_profile_handler.profile_get = platform_profile_omen_get;
+		platform_profile_handler.profile_set = platform_profile_omen_set;
+
+		set_bit(PLATFORM_PROFILE_COOL, platform_profile_handler.choices);
 	} else if (is_victus_thermal_profile()) {
 		err = platform_profile_victus_get_ec(&active_platform_profile);
 		if (err < 0)
@@ -1632,7 +1613,10 @@ static int thermal_profile_setup(struct platform_device *device)
 		if (err < 0)
 			return err;
 
-		ops = &platform_profile_victus_ops;
+		platform_profile_handler.profile_get = platform_profile_victus_get;
+		platform_profile_handler.profile_set = platform_profile_victus_set;
+
+		set_bit(PLATFORM_PROFILE_QUIET, platform_profile_handler.choices);
 	} else {
 		tp = thermal_profile_get();
 
@@ -1647,13 +1631,19 @@ static int thermal_profile_setup(struct platform_device *device)
 		if (err)
 			return err;
 
-		ops = &hp_wmi_platform_profile_ops;
+		platform_profile_handler.profile_get = hp_wmi_platform_profile_get;
+		platform_profile_handler.profile_set = hp_wmi_platform_profile_set;
+
+		set_bit(PLATFORM_PROFILE_QUIET, platform_profile_handler.choices);
+		set_bit(PLATFORM_PROFILE_COOL, platform_profile_handler.choices);
 	}
 
-	platform_profile_device = devm_platform_profile_register(&device->dev, "hp-wmi",
-								 NULL, ops);
-	if (IS_ERR(platform_profile_device))
-		return PTR_ERR(platform_profile_device);
+	set_bit(PLATFORM_PROFILE_BALANCED, platform_profile_handler.choices);
+	set_bit(PLATFORM_PROFILE_PERFORMANCE, platform_profile_handler.choices);
+
+	err = platform_profile_register(&platform_profile_handler);
+	if (err)
+		return err;
 
 	platform_profile_support = true;
 
@@ -1687,7 +1677,7 @@ static int __init hp_wmi_bios_setup(struct platform_device *device)
 	if (err < 0)
 		return err;
 
-	thermal_profile_setup(device);
+	thermal_profile_setup();
 
 	return 0;
 }
@@ -1713,6 +1703,9 @@ static void __exit hp_wmi_bios_remove(struct platform_device *device)
 		rfkill_unregister(wwan_rfkill);
 		rfkill_destroy(wwan_rfkill);
 	}
+
+	if (platform_profile_support)
+		platform_profile_remove();
 }
 
 static int hp_wmi_resume_handler(struct device *device)
@@ -1769,7 +1762,7 @@ static struct platform_driver hp_wmi_driver __refdata = {
 		.pm = &hp_wmi_pm_ops,
 		.dev_groups = hp_wmi_groups,
 	},
-	.remove = __exit_p(hp_wmi_bios_remove),
+	.remove_new = __exit_p(hp_wmi_bios_remove),
 };
 
 static umode_t hp_wmi_hwmon_is_visible(const void *data,
